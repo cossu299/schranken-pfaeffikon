@@ -151,8 +151,11 @@ async function board(mode, from) {
   const d = new Date(from);
   const u = `https://timetable.search.ch/api/stationboard.json?stop=${ST.id}&mode=${mode}&limit=40&show_delays=1&date=${ymd(d)}&time=${pad(d.getHours())}:${pad(d.getMinutes())}`;
   const r = await fetch(u);
-  if (!r.ok) throw new Error('HTTP ' + r.status);
-  return (await r.json()).connections || [];
+  // search.ch antwortet im Ankunfts-Modus mit Status 404, liefert aber gültige Daten mit
+  let j = null;
+  try { j = await r.json() } catch (e) {}
+  if (!j || !Array.isArray(j.connections)) throw new Error('HTTP ' + r.status);
+  return j.connections;
 }
 
 async function load() {
