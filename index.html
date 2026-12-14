@@ -107,33 +107,58 @@ input{font:inherit;font-size:16px;width:6.5em;padding:6px;border:2px solid var(-
   <div class="grid" id="per"></div>
   <h3>Modell</h3>
   <div class="grid" id="glob"></div>
-  <p><button class="btn" id="reset">Alles zurücksetzen</button></p>
+  <h3>Für das Display übernehmen</h3>
+  <p class="note">Das Display liest dieselben Werte aus config.json. Nach dem Kalibrieren: Werte kopieren und an Claude schicken – danach gelten sie für Webseite und Display.</p>
+  <p><button class="btn" id="copy">Werte kopieren</button> <button class="btn" id="reset">Alles zurücksetzen</button></p>
+  <p class="note" id="copymsg"></p>
+  <textarea id="cfgout" hidden readonly rows="12" style="width:100%;font:13px/1.4 ui-monospace,monospace;padding:8px;border:2px solid var(--ink);background:var(--bg);color:var(--ink)"></textarea>
 </details>
 </main>
 
 <script>
 {
-const ST = {id: '8503301', lat: 47.367086};
+// Gemeinsame Werte für Webseite und Display stehen in config.json (gleicher Ordner).
+// Fallback, falls die Datei nicht geladen werden kann (z. B. lokal per Doppelklick):
 // Position = Meter ab Bahnhofmitte entlang der Strecke (+ = Richtung Kempten/Wetzikon), aus OSM-Streckenkilometern (Bhf ≈ km 11.33)
-const X = [
-  {n: 1, name: 'Hochstrasse', x: 580},
-  {n: 2, name: 'Hittnauerstrasse', x: 345},
-  {n: 3, name: 'Russikerstrasse', x: -167},
-  {n: 4, name: 'Obermattstrasse', x: -450},
-  {n: 5, name: 'Kemptthalstrasse', x: -966},
-];
-const GDEF = {warn: 40, clear: 8, len: 150, acc: 0.8, dec: 0.7, vmax: 22, stop: 50, dwell: 40};
+let CFG = {
+  version: 0,
+  station: {id: '8503301', lat: 47.367086},
+  model: {warn: 40, clear: 8, len: 150, acc: 0.8, dec: 0.7, vmax: 22, stop: 50, dwell: 40},
+  crossings: [
+    {n: 1, name: 'Hochstrasse', x: 580, drive: 2, close: 0, open: 0},
+    {n: 2, name: 'Hittnauerstrasse', x: 345, drive: 2, close: 0, open: 0},
+    {n: 3, name: 'Russikerstrasse', x: -167, drive: 2, close: 0, open: 0},
+    {n: 4, name: 'Obermattstrasse', x: -450, drive: 2, close: 0, open: 0},
+    {n: 5, name: 'Kemptthalstrasse', x: -966, drive: 2, close: 0, open: 0},
+  ],
+};
 const GLAB = {warn: 'Vorwarnzeit (s)', clear: 'Öffnen nach Zugende (s)', len: 'Zuglänge (m)', acc: 'Anfahren (m/s²)', dec: 'Bremsen (m/s²)', vmax: 'Max. Tempo (m/s)', stop: 'Haltepunkt nach Bhf-Mitte (m)', dwell: 'Haltezeit falls unbekannt (s)'};
 const KEY = 'schranken.v1';
+let ST, X, GDEF, S;
 
-let S;
-try { S = JSON.parse(localStorage.getItem(KEY)) } catch (e) {}
-if (!S) S = {};
-S.g = Object.assign({}, GDEF, S.g || {});
-S.c = S.c || {};
-for (const c of X) S.c[c.n] = Object.assign({drive: 2, close: 0, open: 0}, S.c[c.n] || {});
-S.log = S.log || [];
+// Lokale Änderungen gelten, bis config.json eine neue Version hat; dann gewinnen die gemeinsamen Werte (Fahrzeiten bleiben lokal).
+function initState() {
+  ST = CFG.station; X = CFG.crossings; GDEF = {...CFG.model};
+  try { S = JSON.parse(localStorage.getItem(KEY)) } catch (e) {}
+  if (!S) S = {};
+  const fresh = S.base !== CFG.version;
+  S.g = fresh ? {...GDEF} : Object.assign({}, GDEF, S.g || {});
+  S.c = S.c || {};
+  for (const c of X) {
+    const old = S.c[c.n] || {};
+    S.c[c.n] = fresh ? {drive: old.drive ?? c.drive, close: c.close, open: c.open} : Object.assign({drive: c.drive, close: c.close, open: c.open}, old);
+  }
+  S.log = S.log || [];
+  S.base = CFG.version;
+  save();
+}
 const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) {} };
+function exportCfg() {
+  return JSON.stringify({
+    version: CFG.version + 1, station: CFG.station, model: S.g,
+    crossings: X.map(c => ({n: c.n, name: c.name, x: c.x, drive: S.c[c.n].drive, close: S.c[c.n].close, open: S.c[c.n].open})),
+  }, null, 2);
+}
 
 let trains = [], go = 0, lastOk = 0;
 const $ = id => document.getElementById(id);
@@ -325,7 +350,14 @@ document.addEventListener('click', e => {
   if (b.dataset.go != null) { go = +b.dataset.go; document.querySelectorAll('[data-go]').forEach(x => x.setAttribute('aria-pressed', x === b)); render() }
   else if (b.dataset.mark) mark(+b.dataset.mark, b.dataset.k);
   else if (b.dataset.apply) apply(+b.dataset.apply);
-  else if (b.id === 'reset') { S.g = {...GDEF}; for (const c of X) S.c[c.n] = {drive: 2, close: 0, open: 0}; S.log = []; save(); renderSettings(); renderCal(); render() }
+  else if (b.id === 'reset') { S.g = {...GDEF}; for (const c of X) S.c[c.n] = {drive: c.drive, close: c.close, open: c.open}; S.log = []; save(); renderSettings(); renderCal(); render() }
+  else if (b.id === 'copy') {
+    const txt = exportCfg(), box = $('cfgout');
+    box.value = txt; box.hidden = false;
+    const done = m => { $('copymsg').textContent = m };
+    try { navigator.clipboard.writeText(txt).then(() => done('Kopiert – schick mir den Text, ich trage ihn für Webseite und Display ein.'), () => { box.select(); done('Bitte den Text unten markieren und kopieren.') }) }
+    catch (e) { box.select(); done('Bitte den Text unten markieren und kopieren.') }
+  }
 });
 document.addEventListener('change', e => {
   const i = e.target, v = parseFloat(i.value);
@@ -336,11 +368,18 @@ document.addEventListener('change', e => {
   save(); render();
 });
 
-renderSettings(); renderCal();
 const refresh = async () => { await load(); renderTrains(); render() };
-refresh();
-setInterval(refresh, 60000);
-setInterval(render, 1000);
+(async () => {
+  try {
+    const r = await fetch('config.json', {cache: 'no-cache'});
+    if (r.ok) CFG = await r.json();
+  } catch (e) {}
+  initState();
+  renderSettings(); renderCal();
+  refresh();
+  setInterval(refresh, 60000);
+  setInterval(render, 1000);
+})();
 }
 </script>
 </body>
