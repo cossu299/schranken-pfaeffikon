@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schranken Pfäffikon ZH</title>
+<meta name="claude:search" content="Live-Anzeige für fünf Bahnschranken rund um einen S-Bahnhof: berechnet aus Echtzeit-Fahrplandaten, wann jede Schranke schliesst und wieder öffnet. Zeigt pro Übergang den Zustand jetzt und bei Ankunft mit dem Auto, eine Zeitleiste der nächsten 30 Minuten und eine Kalibrierung per Knopfdruck. Stil einer Schweizer Abfahrtstafel.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,400..800&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#000,#f2f2f2);--grey:light-dark(#8a8a8a,#8a8a8a);--line:light-dark(#e3e3e3,#2a2a2a);--red:#e4002b;--soft:light-dark(#f4f4f4,#1a1a1a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,system-ui,sans-serif;overflow-x:clip}
+main{max-width:1240px;margin:0 auto;padding:0 16px 48px}
+header{border-top:10px solid var(--ink);padding:16px 0 12px;display:flex;flex-wrap:wrap;gap:8px 24px;align-items:end;justify-content:space-between}
+h1{font-size:clamp(30px,5vw,48px);line-height:1.05;margin:0;font-weight:800;font-stretch:112%}
+h2{font-size:22px;font-stretch:112%;font-weight:800;margin:40px 0 12px;border-top:4px solid var(--ink);padding-top:10px}
+#clock{font-size:clamp(30px,5vw,48px);font-weight:800;font-stretch:112%;font-variant-numeric:tabular-nums;line-height:1.05}
+#status{color:var(--grey);font-size:14px;width:100%}
+#status.err{color:var(--red)}
+#verdict{font-size:clamp(20px,3vw,28px);font-weight:800;font-stretch:112%;padding:14px 18px;margin:8px 0 16px;background:var(--ink);color:var(--bg)}
+#verdict.bad{background:var(--red);color:#fff}
+.go{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:14px;font-size:15px}
+.go button{font:inherit;font-weight:700;min-height:44px;padding:0 14px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
+.go button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.track{display:flex;justify-content:space-between;color:var(--grey);font-size:14px;margin-bottom:6px}
+#tiles{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;position:relative}
+#tiles::before{content:"";position:absolute;left:0;right:0;top:56px;height:6px;background:var(--ink);z-index:0}
+.tile{position:relative;z-index:1;background:var(--bg);border:2px solid var(--ink);padding:10px;display:flex;flex-direction:column;gap:4px;min-height:230px}
+.tile.closed{background:var(--red);border-color:var(--red);color:#fff}
+.tile .n{font-size:56px;font-weight:800;font-stretch:112%;line-height:.9;font-variant-numeric:tabular-nums}
+.tile .name{font-weight:700;font-size:15px;line-height:1.2}
+.tile .state{font-size:24px;font-weight:800;font-stretch:112%;margin-top:auto;line-height:1.1}
+.tile .sub{font-size:14px;font-variant-numeric:tabular-nums}
+.tile .arr{border-top:2px solid currentColor;padding-top:6px;font-size:14px;font-weight:700}
+.tile .arr.bad{color:var(--red)}.tile.closed .arr.bad{color:#fff}
+.stn{grid-column:span 1}
+#tl{border-top:1px solid var(--line)}
+.row{display:grid;grid-template-columns:9em minmax(0,1fr);align-items:center;border-bottom:1px solid var(--line);min-height:40px;font-size:14px}
+.bar{position:relative;height:22px;background:var(--soft)}
+.bar i{position:absolute;top:0;bottom:0;background:var(--red)}
+.bar b{position:absolute;top:-6px;bottom:-6px;width:2px;background:var(--ink)}
+.bar s{position:absolute;top:-6px;bottom:-6px;width:0;border-left:2px dashed var(--ink);text-decoration:none}
+.ticks{display:flex;justify-content:space-between;font-size:13px;color:var(--grey);margin-left:9em}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--grey);font-weight:600}
+td.t{font-weight:800;font-size:20px;font-stretch:112%}
+.late{color:var(--red);font-weight:700}
+.cal{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px}
+.cal div{border:2px solid var(--ink);padding:10px}
+.cal strong{display:block;margin-bottom:6px}
+.cal button,.btn{font:inherit;font-weight:700;min-height:44px;padding:0 12px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer;margin:0 6px 6px 0}
+.cal button.z{background:var(--red);border-color:var(--red);color:#fff}
+button:focus-visible,input:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+#log{font-size:14px;margin-top:10px}
+details{margin-top:16px;border-top:2px solid var(--ink);padding-top:8px}
+summary{cursor:pointer;font-weight:800;min-height:44px;display:flex;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}
+label{display:flex;justify-content:space-between;gap:8px;align-items:center;font-size:14px}
+input{font:inherit;font-size:16px;width:6.5em;padding:6px;border:2px solid var(--ink);background:var(--bg);color:var(--ink)}
+.note{color:var(--grey);font-size:14px;max-width:70ch}
+.scroll{overflow-x:auto}
+@media(max-width:820px){#tiles{grid-template-columns:repeat(2,minmax(0,1fr))}#tiles::before{display:none}.tile{min-height:0}.tile .n{font-size:40px}.row{grid-template-columns:6.5em minmax(0,1fr)}.ticks{margin-left:6.5em}}
+@media(max-width:600px){table{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Schranken Pfäffikon ZH</h1>
+  <div id="clock">--:--:--</div>
+  <div id="status">Lade Fahrplandaten…</div>
+</header>
+
+<div id="verdict">Berechne…</div>
+
+<div class="go" role="group" aria-label="Abfahrt">
+  <span>Ich fahre los:</span>
+  <button data-go="0" aria-pressed="true">jetzt</button>
+  <button data-go="2">in 2 Min</button>
+  <button data-go="5">in 5 Min</button>
+  <button data-go="10">in 10 Min</button>
+</div>
+
+<div class="track"><span>← Kempten / Wetzikon</span><span>Fehraltorf / Zürich →</span></div>
+<div id="tiles"></div>
+
+<h2>Die nächsten 30 Minuten</h2>
+<div id="tl"></div>
+<div class="ticks" id="ticks"></div>
+<p class="note">Rot = Schranke zu (berechnet). Durchgezogene Linie = jetzt, gestrichelt = deine Ankunft am Übergang.</p>
+
+<h2>Züge</h2>
+<div class="scroll"><table><thead><tr><th>Zeit</th><th>Linie</th><th>Richtung</th><th>Halt</th><th>Verspätung</th></tr></thead><tbody id="trains"></tbody></table></div>
+<p class="note">Güterzüge und Dienstfahrten stehen in keinem Fahrplan und werden nicht erkannt.</p>
+
+<h2>Kalibrieren</h2>
+<p class="note">Steh an einem Übergang und tippe genau dann, wenn die Schranke sich senkt oder wieder ganz oben ist. Nach 3–4 Messungen „Übernehmen“ – die Vorhersage für diesen Übergang wird verschoben.</p>
+<div class="cal" id="cal"></div>
+<div id="log"></div>
+
+<details>
+  <summary>Einstellungen</summary>
+  <p class="note">Fahrzeit = wie viele Minuten du von zu Hause bis zum Übergang brauchst. Korrekturen in Sekunden (+ = später). Alles wird nur in diesem Browser gespeichert.</p>
+  <div class="grid" id="per"></div>
+  <h3>Modell</h3>
+  <div class="grid" id="glob"></div>
+  <p><button class="btn" id="reset">Alles zurücksetzen</button></p>
+</details>
+</main>
+
+<script>
+{
+const ST = {id: '8503301', lat: 47.367086};
+// Position = Meter ab Bahnhofmitte entlang der Strecke (+ = Richtung Kempten/Wetzikon), aus OSM-Streckenkilometern (Bhf ≈ km 11.33)
+const X = [
+  {n: 1, name: 'Hochstrasse', x: 580},
+  {n: 2, name: 'Hittnauerstrasse', x: 345},
+  {n: 3, name: 'Russikerstrasse', x: -167},
+  {n: 4, name: 'Obermattstrasse', x: -450},
+  {n: 5, name: 'Kemptthalstrasse', x: -966},
+];
+const GDEF = {warn: 40, clear: 8, len: 150, acc: 0.8, dec: 0.7, vmax: 22, stop: 50, dwell: 40};
+const GLAB = {warn: 'Vorwarnzeit (s)', clear: 'Öffnen nach Zugende (s)', len: 'Zuglänge (m)', acc: 'Anfahren (m/s²)', dec: 'Bremsen (m/s²)', vmax: 'Max. Tempo (m/s)', stop: 'Haltepunkt nach Bhf-Mitte (m)', dwell: 'Haltezeit falls unbekannt (s)'};
+const KEY = 'schranken.v1';
+
+let S;
+try { S = JSON.parse(localStorage.getItem(KEY)) } catch (e) {}
+if (!S) S = {};
+S.g = Object.assign({}, GDEF, S.g || {});
+S.c = S.c || {};
+for (const c of X) S.c[c.n] = Object.assign({drive: 2, close: 0, open: 0}, S.c[c.n] || {});
+S.log = S.log || [];
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(S)) } catch (e) {} };
+
+let trains = [], go = 0, lastOk = 0;
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, m => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[m]));
+const pad = n => String(n).padStart(2, '0');
+const hm = t => { const d = new Date(t); return pad(d.getHours()) + ':' + pad(d.getMinutes()) };
+const hms = t => { const d = new Date(t); return hm(t) + ':' + pad(d.getSeconds()) };
+const dur = ms => { const s = Math.max(0, Math.round(ms / 1000)); return Math.floor(s / 60) + ':' + pad(s % 60) };
+const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
+const parseT = s => new Date(s.replace(' ', 'T')).getTime();
+const delay = v => { if (v == null || v === '') return 0; if (v === 'X') return null; const n = parseInt(v, 10); return isNaN(n) ? 0 : n };
+
+// ---------- Daten ----------
+async function board(mode, from) {
+  const d = new Date(from);
+  const u = `https://timetable.search.ch/api/stationboard.json?stop=${ST.id}&mode=${mode}&limit=40&show_delays=1&date=${ymd(d)}&time=${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const r = await fetch(u);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  return (await r.json()).connections || [];
+}
+
+async function load() {
+  try {
+    const from = Date.now() - 6 * 60000;
+    const [dep, arr] = await Promise.all([board('depart', from), board('arrival', from)]);
+    const m = new Map();
+    const get = (c, dir) => {
+      const k = c['*Z'] || (c.line + c.time);
+      if (!m.has(k)) m.set(k, {line: c.line || '', dir, tA: null, tD: null, sA: null, sD: null, dA: 0, dD: 0, to: '', from: ''});
+      return m.get(k);
+    };
+    for (const c of arr) {
+      const d = delay(c.arr_delay); if (d === null) continue;
+      const t = get(c, c.terminal && c.terminal.lat > ST.lat ? 1 : -1);
+      t.sA = parseT(c.time); t.dA = d; t.tA = t.sA + d * 60000; t.from = c.terminal ? c.terminal.name : '';
+      t.cont = !!(c.subsequent_stops && c.subsequent_stops.length);
+    }
+    for (const c of dep) {
+      const d = delay(c.dep_delay); if (d === null) continue;
+      const t = get(c, c.terminal && c.terminal.lat < ST.lat ? 1 : -1);
+      t.sD = parseT(c.time); t.dD = d; t.tD = t.sD + d * 60000; t.to = c.terminal ? c.terminal.name : '';
+    }
+    const lastArr = arr.length ? parseT(arr[arr.length - 1].time) : 0;
+    const lastDep = dep.length ? parseT(dep[dep.length - 1].time) : 0;
+    const horizon = Math.min(lastArr, lastDep) || Date.now() + 3600000;
+    trains = [...m.values()].filter(t => (t.tA || t.tD) <= horizon).map(t => {
+      if (t.tA && !t.tD && t.cont) { t.tD = t.tA + S.g.dwell * 1000; t.sD = t.sA; t.dD = t.dA }
+      // gleiche Minute an/ab: Ankunft etwas vor der Abfahrt ansetzen
+      if (t.tA && t.tD && t.tD - t.tA < S.g.dwell * 1000) t.tA = t.tD - S.g.dwell * 1000;
+      return t;
+    }).sort((a, b) => (a.tA || a.tD) - (b.tA || b.tD));
+    lastOk = Date.now();
+    $('status').className = '';
+  } catch (e) {
+    $('status').className = 'err';
+    $('status').textContent = 'Keine Verbindung zum Fahrplan (' + e.message + ') – zeige letzte Daten.';
+  }
+}
+
+// ---------- Modell ----------
+// Zeit (s) um Strecke d ab Stillstand zu fahren bzw. bis Stillstand zu bremsen
+function T(d, a) {
+  const v = S.g.vmax, dc = v * v / (2 * a);
+  return d <= dc ? Math.sqrt(2 * d / a) : v / a + (d - dc) / v;
+}
+// Wann ist die Zugspitze an Position p (m relativ zum Haltepunkt, in Fahrtrichtung)?
+function at(t, p) {
+  if (p < 0) return t.tA == null ? null : t.tA - T(-p, S.g.dec) * 1000;
+  return t.tD == null ? null : t.tD + T(p, S.g.acc) * 1000;
+}
+function closures(c) {
+  const g = S.g, k = S.c[c.n], out = [];
+  for (const t of trains) {
+    const u = t.dir * c.x - g.stop;
+    const front = at(t, u);
+    if (front == null) continue;
+    let rear = at(t, u + g.len);
+    if (rear == null) rear = (t.tA || front) + 1000; // Zug endet hier und steht auf dem Übergang – sollte nicht vorkommen
+    out.push({a: front - g.warn * 1000 + k.close * 1000, b: rear + g.clear * 1000 + k.open * 1000, tr: t});
+  }
+  out.sort((p, q) => p.a - q.a);
+  const merged = [];
+  for (const iv of out) {
+    const l = merged[merged.length - 1];
+    if (l && iv.a <= l.b + 5000) l.b = Math.max(l.b, iv.b); else merged.push({...iv});
+  }
+  return merged;
+}
+const stateAt = (ivs, t) => ivs.find(i => i.a <= t && t < i.b);
+const nextAfter = (ivs, t) => ivs.find(i => i.a > t);
+
+// ---------- Darstellung ----------
+function render() {
+  const now = Date.now();
+  $('clock').textContent = hms(now);
+  if (lastOk && $('status').className !== 'err') {
+    const age = Math.round((now - lastOk) / 1000);
+    $('status').textContent = `Echtzeitdaten search.ch · aktualisiert vor ${age} s · Vorhersage, keine Garantie`;
+  }
+  if (!trains.length) return;
+  let worst = null;
+  $('tiles').innerHTML = X.map(c => {
+    const ivs = closures(c), k = S.c[c.n];
+    const cur = stateAt(ivs, now), nx = nextAfter(ivs, now);
+    const ta = now + (go + k.drive) * 60000, ca = stateAt(ivs, ta);
+    if (ca) { const w = ca.b - ta; if (!worst || w > worst.w) worst = {w, c} }
+    const state = cur ? 'ZU' : 'OFFEN';
+    const sub = cur ? `öffnet in ${dur(cur.b - now)}` : nx ? `schliesst in ${dur(nx.a - now)}<br>für ca. ${dur(nx.b - nx.a)}` : 'keine Schliessung bekannt';
+    const arr = ca ? `Bei Ankunft (${hm(ta)}): zu, ca. ${dur(ca.b - ta)} warten` : `Bei Ankunft (${hm(ta)}): offen`;
+    return `<div class="tile${cur ? ' closed' : ''}"><div class="n">${c.n}</div><div class="name">${esc(c.name)}</div>
+      <div class="state">${state}</div><div class="sub">${sub}</div><div class="arr${ca ? ' bad' : ''}">${arr}</div></div>`;
+  }).join('');
+  const v = $('verdict');
+  const when = go ? `Losfahren in ${go} Min` : 'Jetzt losfahren';
+  if (worst) { v.className = 'bad'; v.textContent = `${when}: Schranke ${worst.c.n} (${worst.c.name}) ist bei Ankunft zu – ca. ${dur(worst.w)} Wartezeit.` }
+  else { v.className = ''; v.textContent = `${when}: alle fünf Schranken offen, wenn du ankommst.` }
+
+  // Zeitleiste
+  const span = 30 * 60000, t0 = now - 2 * 60000, pc = t => ((t - t0) / span * 100);
+  $('tl').innerHTML = X.map(c => {
+    const ivs = closures(c).filter(i => i.b > t0 && i.a < t0 + span);
+    const bars = ivs.map(i => `<i style="left:${Math.max(0, pc(i.a))}%;width:${Math.min(100, pc(i.b)) - Math.max(0, pc(i.a))}%" title="${hms(i.a)}–${hms(i.b)}"></i>`).join('');
+    const ta = now + (go + S.c[c.n].drive) * 60000;
+    return `<div class="row"><span><b>${c.n}</b> ${esc(c.name.replace('strasse', 'str.'))}</span><div class="bar">${bars}<b style="left:${pc(now)}%"></b><s style="left:${pc(ta)}%"></s></div></div>`;
+  }).join('');
+  const ticks = [];
+  for (let i = 0; i <= 6; i++) ticks.push(hm(t0 + i * 5 * 60000));
+  $('ticks').innerHTML = ticks.map(t => `<span>${t}</span>`).join('');
+}
+
+function renderTrains() {
+  const now = Date.now();
+  $('trains').innerHTML = trains.filter(t => (t.tD || t.tA) > now - 120000).slice(0, 12).map(t => {
+    const s = t.sD || t.sA, d = t.tD ? t.dD : t.dA;
+    const dir = t.dir > 0 ? 'Kempten / Wetzikon' : 'Fehraltorf / Zürich';
+    const halt = t.tA && t.tD ? 'hält' : t.tD ? 'beginnt hier' : 'endet hier';
+    return `<tr><td class="t">${hm(s)}</td><td>${esc(t.line)}</td><td>${dir}<br><small>${esc(t.to || t.from)}</small></td><td>${halt}</td><td class="${d ? 'late' : ''}">${d ? '+' + d + ' Min' : 'pünktlich'}</td></tr>`;
+  }).join('');
+}
+
+// ---------- Kalibrierung ----------
+function mark(n, kind) {
+  const c = X.find(x => x.n === n), now = Date.now();
+  const ivs = closures(c);
+  let best = null;
+  for (const i of ivs) { const r = now - (kind === 'z' ? i.a : i.b); if (Math.abs(r) < 300000 && (!best || Math.abs(r) < Math.abs(best))) best = r }
+  S.log.unshift({n, kind, t: now, r: best == null ? null : Math.round(best / 1000)});
+  S.log = S.log.slice(0, 60);
+  save(); renderCal();
+}
+function apply(n) {
+  const k = S.c[n];
+  for (const kind of ['z', 'a']) {
+    const rs = S.log.filter(l => l.n === n && l.kind === kind && l.r != null).map(l => l.r);
+    if (rs.length) k[kind === 'z' ? 'close' : 'open'] += Math.round(rs.reduce((a, b) => a + b, 0) / rs.length);
+  }
+  S.log = S.log.filter(l => l.n !== n);
+  save(); renderCal(); renderSettings(); render();
+}
+function renderCal() {
+  $('cal').innerHTML = X.map(c => {
+    const own = S.log.filter(l => l.n === c.n && l.r != null);
+    const avg = k => { const r = own.filter(l => l.kind === k).map(l => l.r); return r.length ? Math.round(r.reduce((a, b) => a + b, 0) / r.length) : null };
+    const az = avg('z'), aa = avg('a');
+    const info = own.length ? `<p class="note">${own.length} Messung(en): schliesst ${az == null ? '–' : (az > 0 ? '+' : '') + az + ' s'}, öffnet ${aa == null ? '–' : (aa > 0 ? '+' : '') + aa + ' s'} gegenüber Vorhersage</p><button data-apply="${c.n}">Übernehmen</button>` : '';
+    return `<div><strong>${c.n} · ${esc(c.name)}</strong><button class="z" data-mark="${c.n}" data-k="z">Geht zu</button><button data-mark="${c.n}" data-k="a">Ist auf</button>${info}</div>`;
+  }).join('');
+  $('log').innerHTML = S.log.length ? '<p class="note">Letzte Messungen: ' + S.log.slice(0, 8).map(l => `${hms(l.t)} #${l.n} ${l.kind === 'z' ? 'zu' : 'auf'} ${l.r == null ? '(kein Zug in der Nähe)' : (l.r > 0 ? '+' : '') + l.r + ' s'}`).join(' · ') + '</p>' : '';
+}
+
+// ---------- Einstellungen ----------
+function renderSettings() {
+  $('per').innerHTML = X.map(c => {
+    const k = S.c[c.n];
+    return `<div><strong>${c.n} · ${esc(c.name)}</strong>
+      <label>Fahrzeit (Min)<input type="number" step="0.5" id="d${c.n}" data-n="${c.n}" data-f="drive" value="${k.drive}"></label>
+      <label>Korrektur zu (s)<input type="number" step="1" id="z${c.n}" data-n="${c.n}" data-f="close" value="${k.close}"></label>
+      <label>Korrektur auf (s)<input type="number" step="1" id="a${c.n}" data-n="${c.n}" data-f="open" value="${k.open}"></label></div>`;
+  }).join('');
+  $('glob').innerHTML = Object.keys(GDEF).map(k => `<label>${GLAB[k]}<input type="number" step="any" id="g-${k}" data-g="${k}" value="${S.g[k]}"></label>`).join('');
+}
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.go != null) { go = +b.dataset.go; document.querySelectorAll('[data-go]').forEach(x => x.setAttribute('aria-pressed', x === b)); render() }
+  else if (b.dataset.mark) mark(+b.dataset.mark, b.dataset.k);
+  else if (b.dataset.apply) apply(+b.dataset.apply);
+  else if (b.id === 'reset') { S.g = {...GDEF}; for (const c of X) S.c[c.n] = {drive: 2, close: 0, open: 0}; S.log = []; save(); renderSettings(); renderCal(); render() }
+});
+document.addEventListener('change', e => {
+  const i = e.target, v = parseFloat(i.value);
+  if (isNaN(v)) return;
+  if (i.dataset.g) S.g[i.dataset.g] = v;
+  else if (i.dataset.n) S.c[i.dataset.n][i.dataset.f] = v;
+  else return;
+  save(); render();
+});
+
+renderSettings(); renderCal();
+const refresh = async () => { await load(); renderTrains(); render() };
+refresh();
+setInterval(refresh, 60000);
+setInterval(render, 1000);
+}
+</script>
+</body>
+</html>
