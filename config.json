@@ -1,12 +1,12 @@
 {
-  "version": 1,
+  "version": 2,
   "station": {"id": "8503301", "lat": 47.367086},
   "model": {"warn": 40, "clear": 8, "len": 150, "acc": 0.8, "dec": 0.7, "vmax": 22, "stop": 50, "dwell": 40},
   "crossings": [
     {"n": 1, "name": "Hochstrasse", "x": 580, "drive": 2, "close": 0, "open": 0},
     {"n": 2, "name": "Hittnauerstrasse", "x": 345, "drive": 2, "close": 0, "open": 0},
     {"n": 3, "name": "Russikerstrasse", "x": -167, "drive": 2, "close": 0, "open": 0},
-    {"n": 4, "name": "Obermattstrasse", "x": -450, "drive": 2, "close": 0, "open": 0},
+    {"n": 4, "name": "Obermattstrasse", "x": -450, "drive": 2, "close": -6, "open": 60},
     {"n": 5, "name": "Kemptthalstrasse", "x": -966, "drive": 2, "close": 0, "open": 0}
   ]
 }
