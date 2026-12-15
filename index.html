@@ -157,6 +157,9 @@ function exportCfg() {
   return JSON.stringify({
     version: CFG.version + 1, station: CFG.station, model: S.g,
     crossings: X.map(c => ({n: c.n, name: c.name, x: c.x, drive: S.c[c.n].drive, close: S.c[c.n].close, open: S.c[c.n].open})),
+    // Rohmessungen zur Auswertung (Display ignoriert dieses Feld): Zeit, Übergang, zu/auf, Abweichung zur Vorhersage in s
+    messungen: S.log.map(l => [new Date(l.t).toLocaleString('de-CH'), l.n, l.kind === 'z' ? 'zu' : 'auf', l.r]),
+    uebernommen: S.applied || [],
   }, null, 2);
 }
 
@@ -314,6 +317,8 @@ function mark(n, kind) {
 }
 function apply(n) {
   const k = S.c[n];
+  // Messungen vor dem Löschen festhalten, damit sie beim Kopieren mitkommen
+  S.applied = (S.applied || []).concat(S.log.filter(l => l.n === n).map(l => [new Date(l.t).toLocaleString('de-CH'), l.n, l.kind === 'z' ? 'zu' : 'auf', l.r])).slice(-100);
   for (const kind of ['z', 'a']) {
     const rs = S.log.filter(l => l.n === n && l.kind === kind && l.r != null).map(l => l.r);
     if (rs.length) k[kind === 'z' ? 'close' : 'open'] += Math.round(rs.reduce((a, b) => a + b, 0) / rs.length);
