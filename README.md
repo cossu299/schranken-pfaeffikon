@@ -3,7 +3,7 @@
 Sagt voraus, wann die fünf Bahnschranken rund um den Bahnhof Pfäffikon ZH geschlossen sind. Grundlage sind die Echtzeit-Fahrplandaten von search.ch.
 
 - **Webseite:** https://cossu299.github.io/schranken-pfaeffikon/
-- **Display:** ESP32 «Cheap Yellow Display» ESP32-2432S028R (2.8", Touch), Firmware in `firmware/`
+- **Display:** Elecrow CrowPanel 5.0" ESP32 HMI (800×480, Touch, Acrylgehäuse), Firmware in `firmware/`
 - **Gemeinsame Werte:** `config.json` (Lage der Übergänge, Fahrzeiten, Kalibrierung, Modell). Webseite und Display lesen beide diese Datei. Das Display holt sie stündlich neu.
 
 | Nr. | Übergang | Lage ab Bahnhofmitte |
@@ -26,18 +26,20 @@ Die Lage stammt aus den Streckenkilometern in OpenStreetMap.
 
 Einmalig: PlatformIO ist unter `~/.platformio/penv` installiert.
 
-1. Das Board per USB-Kabel (Datenkabel, nicht nur Ladekabel) an den Mac anschliessen.
+1. Das CrowPanel per USB-C-Kabel an den Mac anschliessen. Es muss ein Datenkabel sein, nicht nur ein Ladekabel.
 2. Im Ordner `firmware/`:
 
    ```bash
-   ~/.platformio/penv/bin/pio run -e cyd -t upload
+   ~/.platformio/penv/bin/pio run -e crowpanel5 -t upload
    ```
 
-   Hat das Board **zwei** USB-Buchsen, oder sind Farben und Bild falsch, stattdessen `-e cyd2usb` nehmen.
+   Falls das Hochladen nicht startet: BOOT-Taste gedrückt halten, kurz RESET drücken, BOOT loslassen, nochmals versuchen.
 3. Beim ersten Start öffnet das Display ein WLAN «Schranken-Setup». Mit dem Handy verbinden und dein Heim-WLAN auswählen. Das Passwort tippst du selbst ein, es wird nur auf dem Board gespeichert.
-4. WLAN neu einrichten: Beim Einschalten den Bildschirm gedrückt halten.
+4. WLAN neu einrichten: In den ersten 2 Sekunden nach dem Einschalten den Bildschirm berühren.
 
-Bedienung: Die vier Knöpfe unten («jetzt», «+2», «+5», «+10») stellen ein, wann du losfährst. Die Kacheln zeigen den Zustand jetzt und, im unteren Streifen, bei deiner Ankunft («Ank ok» oder die Wartezeit).
+Bedienung: Die vier Knöpfe unten («jetzt», «+2 Min», «+5 Min», «+10 Min») stellen ein, wann du losfährst. Die Kacheln zeigen den Zustand jetzt und, im unteren Streifen, bei deiner Ankunft («Ank. ok» oder die Wartezeit). Von 22 bis 6 Uhr ist der Bildschirm gedimmt.
+
+Die Pins und Timings stammen aus Elecrows eigener Beispielkonfiguration (Board-Version V3.0, gilt laut Elecrow auch für V1/V2).
 
 ## Grenzen
 

@@ -1,39 +1,34 @@
 // Schranken-Display Pfäffikon ZH
-// ESP32-2432S028R («Cheap Yellow Display», 320x240, Touch)
+// Elecrow CrowPanel 5.0" (ESP32-S3, 800x480, Touch GT911)
 // Holt Echtzeit-Fahrplandaten von search.ch und berechnet, wann die 5 Bahnschranken zu sind.
 // Gleiches Modell wie die Webseite (index.html); gemeinsame Werte aus config.json auf GitHub Pages.
 
 #include <Arduino.h>
+#include <Wire.h>
 #include <WiFi.h>
 #include <WiFiClientSecure.h>
 #include <HTTPClient.h>
 #include <WiFiManager.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
-#include <TFT_eSPI.h>
-#include <XPT2046_Touchscreen.h>
-#include <SPI.h>
 #include <time.h>
 #include <math.h>
+#include "lgfx_crowpanel5.h"
 
 // ---------- Einstellungen ----------
 static const char *CONFIG_URL = "https://cossu299.github.io/schranken-pfaeffikon/config.json";
 static const char *TZ_CH = "CET-1CEST,M3.5.0,M10.5.0/3";
 static const uint32_t TRAIN_EVERY_MS = 60UL * 1000;
 static const uint32_t CONFIG_EVERY_MS = 60UL * 60 * 1000;
+static const int NIGHT_FROM = 22, NIGHT_TO = 6;      // Stunden mit gedimmtem Bildschirm
+static const uint8_t BRIGHT_DAY = 255, BRIGHT_NIGHT = 40;
 
-// Touch (eigener SPI-Bus auf dem CYD)
-#define XPT_CLK 25
-#define XPT_MISO 39
-#define XPT_MOSI 32
-#define XPT_CS 33
-#define XPT_IRQ 36
-
-// Farben
-#define C_BG TFT_WHITE
-#define C_INK TFT_BLACK
-#define C_RED 0xE005   // ~ #e4002b
-#define C_GREY 0x8C51
+// Farben (RGB565)
+static const uint16_t C_BG = 0xFFFF;
+static const uint16_t C_INK = 0x0000;
+static const uint16_t C_RED = 0xE005;   // ~ #e4002b
+static const uint16_t C_GREY = 0x8C51;
+static const uint16_t C_SOFT = 0xEF7D;
 
 // ---------- Konfiguration ----------
 struct Crossing { int n; char name[24]; float x, drive, close, open; };
@@ -71,10 +66,8 @@ static const int MAXIV = 40;
 Iv ivs[5][MAXIV];
 int niv[5];
 
-TFT_eSPI tft;
-TFT_eSprite spr(&tft);
-SPIClass touchSpi(VSPI);
-XPT2046_Touchscreen ts(XPT_CS, XPT_IRQ);
+LGFX lcd;
+LGFX_Sprite spr(&lcd);
 Preferences prefs;
 
 int goMin = 0;  // «Ich fahre los in …»
@@ -111,13 +104,6 @@ bool parseDelay(JsonVariantConst v, int &out) {
 void fmtDur(double sec, char *buf, size_t n) {
   long s = lround(sec < 0 ? 0 : sec);
   snprintf(buf, n, "%ld:%02ld", s / 60, s % 60);
-}
-
-void fmtHM(double t, char *buf, size_t n) {
-  time_t tt = (time_t)t;
-  struct tm lt;
-  localtime_r(&tt, &lt);
-  snprintf(buf, n, "%02d:%02d", lt.tm_hour, lt.tm_min);
 }
 
 // ---------- Konfiguration laden ----------
@@ -173,11 +159,6 @@ void loadConfig() {
 }
 
 // ---------- Fahrplan ----------
-int findTrain(const char *z) {
-  for (int i = 0; i < ntrains; i++) if (!strcmp(trains[i].z, z)) return i;
-  return -1;
-}
-
 // mode: "depart" oder "arrival". Liefert Zeit des letzten Eintrags (Horizont) oder NAN.
 double fetchBoard(const char *mode, double from, Train *buf, int &n, bool arrival) {
   time_t f = (time_t)from;
@@ -292,7 +273,6 @@ void computeClosures() {
       if (isnan(rear)) rear = (isnan(t.tA) ? front : t.tA) + 1;
       tmp[m++] = {front - g.warn + c.close, rear + g.clear + c.open};
     }
-    // sortieren (kleine Mengen)
     for (int i = 1; i < m; i++) {
       Iv x = tmp[i];
       int j = i - 1;
@@ -318,38 +298,49 @@ const Iv *nextAfter(int ci, double t) {
 }
 
 // ---------- Anzeige ----------
-// Layout 320x240: Kopf 0–25, Urteil 28–61, Kacheln 66–187, Knöpfe 194–239
-const int TILE_W = 62, TILE_GAP = 2, TILE_Y = 66, TILE_H = 122;
-const int BTN_Y = 194, BTN_H = 46, BTN_W = 77, BTN_GAP = 4;
+// 800x480: Kopf 0–75, Urteil 84–148, Richtungen 156–176, Kacheln 182–382, Knöpfe 398–470
+const int M = 16;                                  // Rand
+const int HEAD_H = 76;
+const int VER_Y = 84, VER_H = 64;
+const int DIR_Y = 158;
+const int TILE_Y = 182, TILE_H = 200, TILE_GAP = 12;
+const int TILE_W = (800 - 2 * M - 4 * TILE_GAP) / 5;  // 144
+const int BTN_Y = 398, BTN_H = 72, BTN_GAP = 12;
+const int BTN_W = (800 - 2 * M - 3 * BTN_GAP) / 4;    // 183
 
 void shortName(const char *name, char *out, size_t n) {
-  // «Hittnauerstrasse» -> «Hittnauer»; auf Kachelbreite kürzen
   strlcpy(out, name, n);
   char *p = strstr(out, "strasse");
   if (p) *p = 0;
-  if (strlen(out) > 7) { out[6] = '.'; out[7] = 0; }
 }
 
 void drawHeader(double now) {
-  spr.createSprite(320, 26);
+  spr.createSprite(800, HEAD_H);
   spr.fillSprite(C_BG);
-  spr.fillRect(0, 0, 320, 4, C_INK);
-  spr.setTextDatum(TL_DATUM);
+  spr.fillRect(0, 0, 800, 10, C_INK);
+  spr.setTextColor(C_INK);
+  spr.setTextDatum(textdatum_t::top_left);
+  spr.setFont(&fonts::FreeSansBold18pt7b);
+  spr.drawString("Schranken Pfaeffikon ZH", M, 22);
+  spr.setFont(&fonts::FreeSans9pt7b);
   if (fetchError || !lastOk) {
-    spr.setTextColor(C_RED, C_BG);
-    spr.drawString(lastOk ? "Keine Daten - zeige letzte" : "Lade Fahrplan...", 2, 8, 2);
+    spr.setTextColor(C_RED);
+    spr.drawString(lastOk ? "Keine Verbindung zum Fahrplan - zeige letzte Daten" : "Lade Fahrplan ...", M, 56);
   } else {
-    spr.setTextColor(C_INK, C_BG);
-    spr.drawString("SCHRANKEN PFAEFFIKON", 2, 8, 2);
+    spr.setTextColor(C_GREY);
+    char b[64];
+    snprintf(b, sizeof(b), "Echtzeitdaten search.ch  -  aktualisiert vor %ld s", (long)(time(nullptr) - lastOk));
+    spr.drawString(b, M, 56);
   }
   time_t tt = (time_t)now;
   struct tm lt;
   localtime_r(&tt, &lt);
-  char b[12];
-  snprintf(b, sizeof(b), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
-  spr.setTextDatum(TR_DATUM);
-  spr.setTextColor(C_INK, C_BG);
-  spr.drawString(b, 318, 6, 2);
+  char clk[12];
+  snprintf(clk, sizeof(clk), "%02d:%02d:%02d", lt.tm_hour, lt.tm_min, lt.tm_sec);
+  spr.setTextColor(C_INK);
+  spr.setTextDatum(textdatum_t::top_right);
+  spr.setFont(&fonts::FreeSansBold24pt7b);
+  spr.drawString(clk, 800 - M, 18);
   spr.pushSprite(0, 0);
   spr.deleteSprite();
 }
@@ -364,22 +355,37 @@ void drawVerdict(double now) {
   }
   bool bad = worst >= 0;
   uint16_t bg = bad ? C_RED : C_INK;
-  spr.createSprite(320, 34);
+  spr.createSprite(800 - 2 * M, VER_H);
   spr.fillSprite(bg);
-  spr.setTextColor(TFT_WHITE, bg);
-  spr.setTextDatum(ML_DATUM);
-  char when[12], b[48];
-  if (goMin) snprintf(when, sizeof(when), "+%d Min", goMin);
-  else strlcpy(when, "Jetzt los", sizeof(when));
-  if (!ntrains) snprintf(b, sizeof(b), "Warte auf Daten");
+  spr.setTextColor(C_BG);
+  spr.setTextDatum(textdatum_t::middle_left);
+  spr.setFont(&fonts::FreeSansBold18pt7b);
+  char when[16], b[96];
+  if (goMin) snprintf(when, sizeof(when), "In %d Min", goMin);
+  else strlcpy(when, "Jetzt", sizeof(when));
+  if (!ntrains) snprintf(b, sizeof(b), "Warte auf Fahrplandaten ...");
   else if (bad) {
-    char w[10];
+    char w[10], sn[24];
     fmtDur(worstWait, w, sizeof(w));
-    snprintf(b, sizeof(b), "%s: Nr.%d zu, %s", when, cfg.c[worst].n, w);
-  } else snprintf(b, sizeof(b), "%s: alle offen", when);
-  spr.drawString(b, 8, 18, 4);
-  spr.pushSprite(0, 28);
+    shortName(cfg.c[worst].name, sn, sizeof(sn));
+    snprintf(b, sizeof(b), "%s: Nr. %d %s zu, %s warten", when, cfg.c[worst].n, sn, w);
+  } else snprintf(b, sizeof(b), "%s: alle Schranken offen", when);
+  spr.drawString(b, 20, VER_H / 2 + 2);
+  spr.pushSprite(M, VER_Y);
   spr.deleteSprite();
+}
+
+void drawStatic() {
+  lcd.fillScreen(C_BG);
+  // Richtungen
+  lcd.setFont(&fonts::FreeSans9pt7b);
+  lcd.setTextColor(C_GREY, C_BG);
+  lcd.setTextDatum(textdatum_t::top_left);
+  lcd.drawString("< Kempten / Wetzikon", M, DIR_Y);
+  lcd.setTextDatum(textdatum_t::top_right);
+  lcd.drawString("Fehraltorf / Zuerich >", 800 - M, DIR_Y);
+  // Gleis hinter den Kacheln (sichtbar in den Lücken)
+  lcd.fillRect(0, TILE_Y + 52, 800, 8, C_INK);
 }
 
 void drawTile(int ci, double now) {
@@ -388,48 +394,56 @@ void drawTile(int ci, double now) {
   const Iv *nx = nextAfter(ci, now);
   double ta = now + (goMin + c.drive) * 60.0;
   const Iv *ca = stateAt(ci, ta);
-  uint16_t bg = cur ? C_RED : C_BG, fg = cur ? TFT_WHITE : C_INK;
+  uint16_t bg = cur ? C_RED : C_BG, fg = cur ? C_BG : C_INK;
 
   spr.createSprite(TILE_W, TILE_H);
   spr.fillSprite(bg);
-  if (!cur) spr.drawRect(0, 0, TILE_W, TILE_H, C_INK), spr.drawRect(1, 1, TILE_W - 2, TILE_H - 2, C_INK);
-  spr.setTextColor(fg, bg);
-  spr.setTextDatum(TL_DATUM);
-  char b[16];
+  if (!cur) for (int i = 0; i < 3; i++) spr.drawRect(i, i, TILE_W - 2 * i, TILE_H - 2 * i, C_INK);
+  spr.setTextColor(fg);
+  spr.setTextDatum(textdatum_t::top_left);
+  char b[24], d[10];
   snprintf(b, sizeof(b), "%d", c.n);
-  spr.drawString(b, 6, 4, 4);
+  spr.setFont(&fonts::FreeSansBold24pt7b);
+  spr.setTextSize(1.6f);
+  spr.drawString(b, 10, 8);
+  spr.setTextSize(1);
   shortName(c.name, b, sizeof(b));
-  spr.drawString(b, 5, 32, 2);
-  spr.drawString(cur ? "ZU" : "OFFEN", 5, 52, 2);
-  char d[10];
-  if (cur) { fmtDur(cur->b - now, d, sizeof(d)); snprintf(b, sizeof(b), "auf %s", d); }
-  else if (nx) { fmtDur(nx->a - now, d, sizeof(d)); snprintf(b, sizeof(b), "zu %s", d); }
+  spr.setFont(&fonts::FreeSansBold9pt7b);
+  spr.drawString(b, 10, 74);
+  spr.setFont(&fonts::FreeSansBold18pt7b);
+  spr.drawString(cur ? "ZU" : "OFFEN", 10, 96);
+  spr.setFont(&fonts::FreeSans12pt7b);
+  if (cur) { fmtDur(cur->b - now, d, sizeof(d)); snprintf(b, sizeof(b), "auf in %s", d); }
+  else if (nx) { fmtDur(nx->a - now, d, sizeof(d)); snprintf(b, sizeof(b), "zu in %s", d); }
   else strlcpy(b, "-", sizeof(b));
-  spr.drawString(b, 5, 70, 2);
-  // Zustand bei Ankunft
-  uint16_t abg = ca ? (cur ? TFT_WHITE : C_RED) : (cur ? C_RED : C_INK);
-  uint16_t afg = ca ? (cur ? C_RED : TFT_WHITE) : TFT_WHITE;
-  spr.fillRect(0, TILE_H - 28, TILE_W, 28, abg);
-  spr.setTextColor(afg, abg);
-  spr.setTextDatum(MC_DATUM);
-  if (ca) { fmtDur(ca->b - ta, d, sizeof(d)); snprintf(b, sizeof(b), "Ank %s", d); }
-  else strlcpy(b, "Ank ok", sizeof(b));
-  spr.drawString(b, TILE_W / 2, TILE_H - 14, 2);
-  spr.pushSprite(ci * (TILE_W + TILE_GAP), TILE_Y);
+  spr.drawString(b, 10, 134);
+  // Zustand bei deiner Ankunft
+  const int AH = 38;
+  uint16_t abg, afg;
+  if (ca) { abg = cur ? C_BG : C_RED; afg = cur ? C_RED : C_BG; }
+  else { abg = cur ? C_INK : C_INK; afg = C_BG; }
+  spr.fillRect(0, TILE_H - AH, TILE_W, AH, abg);
+  spr.setTextColor(afg);
+  spr.setTextDatum(textdatum_t::middle_center);
+  spr.setFont(&fonts::FreeSansBold12pt7b);
+  if (ca) { fmtDur(ca->b - ta, d, sizeof(d)); snprintf(b, sizeof(b), "Ank. %s", d); }
+  else strlcpy(b, "Ank. ok", sizeof(b));
+  spr.drawString(b, TILE_W / 2, TILE_H - AH / 2 + 1);
+  spr.pushSprite(M + ci * (TILE_W + TILE_GAP), TILE_Y);
   spr.deleteSprite();
 }
 
 void drawButtons() {
-  const char *lab[4] = {"jetzt", "+2", "+5", "+10"};
+  const char *lab[4] = {"jetzt", "+2 Min", "+5 Min", "+10 Min"};
+  lcd.setFont(&fonts::FreeSansBold18pt7b);
+  lcd.setTextDatum(textdatum_t::middle_center);
   for (int i = 0; i < 4; i++) {
-    int x = i * (BTN_W + BTN_GAP);
+    int x = M + i * (BTN_W + BTN_GAP);
     bool on = GO[i] == goMin;
-    tft.fillRect(x, BTN_Y, BTN_W, BTN_H, on ? C_INK : C_BG);
-    tft.drawRect(x, BTN_Y, BTN_W, BTN_H, C_INK);
-    tft.drawRect(x + 1, BTN_Y + 1, BTN_W - 2, BTN_H - 2, C_INK);
-    tft.setTextColor(on ? TFT_WHITE : C_INK, on ? C_INK : C_BG);
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString(lab[i], x + BTN_W / 2, BTN_Y + BTN_H / 2, 4);
+    lcd.fillRect(x, BTN_Y, BTN_W, BTN_H, on ? C_INK : C_BG);
+    for (int k = 0; k < 3; k++) lcd.drawRect(x + k, BTN_Y + k, BTN_W - 2 * k, BTN_H - 2 * k, C_INK);
+    lcd.setTextColor(on ? C_BG : C_INK, on ? C_INK : C_BG);
+    lcd.drawString(lab[i], x + BTN_W / 2, BTN_Y + BTN_H / 2 + 2);
   }
 }
 
@@ -441,36 +455,55 @@ void drawAll() {
 }
 
 void message(const char *a, const char *b, const char *c = nullptr) {
-  tft.fillScreen(C_BG);
-  tft.fillRect(0, 0, 320, 6, C_INK);
-  tft.setTextColor(C_INK, C_BG);
-  tft.setTextDatum(TL_DATUM);
-  tft.drawString(a, 10, 30, 4);
-  tft.drawString(b, 10, 80, 2);
-  if (c) tft.drawString(c, 10, 104, 2);
+  lcd.fillScreen(C_BG);
+  lcd.fillRect(0, 0, 800, 10, C_INK);
+  lcd.setTextColor(C_INK, C_BG);
+  lcd.setTextDatum(textdatum_t::top_left);
+  lcd.setFont(&fonts::FreeSansBold24pt7b);
+  lcd.drawString(a, 40, 80);
+  lcd.setFont(&fonts::FreeSans18pt7b);
+  lcd.drawString(b, 40, 170);
+  if (c) lcd.drawString(c, 40, 220);
 }
 
-// ---------- Touch ----------
-bool touchPoint(int &x, int &y) {
-  if (!ts.tirqTouched() || !ts.touched()) return false;
-  TS_Point p = ts.getPoint();
-  x = map(p.x, 200, 3700, 0, 320);
-  y = map(p.y, 240, 3800, 0, 240);
-  x = constrain(x, 0, 319);
-  y = constrain(y, 0, 239);
-  return true;
+void updateBrightness() {
+  time_t t = time(nullptr);
+  if (t < 1700000000) return;
+  struct tm lt;
+  localtime_r(&t, &lt);
+  bool night = lt.tm_hour >= NIGHT_FROM || lt.tm_hour < NIGHT_TO;
+  lcd.setBrightness(night ? BRIGHT_NIGHT : BRIGHT_DAY);
+}
+
+// Touch-Controller (GT911) über den I/O-Expander PCA9557 sauber zurücksetzen.
+// Nötig ab Board-Version V3.0 (laut Elecrow); auf älteren Boards antwortet niemand und es passiert nichts.
+void touchResetV3() {
+  const uint8_t PCA = 0x18;
+  auto wr = [&](uint8_t reg, uint8_t val) {
+    Wire.beginTransmission(PCA);
+    Wire.write(reg);
+    Wire.write(val);
+    return Wire.endTransmission() == 0;
+  };
+  Wire.begin(19, 20);
+  if (wr(0x03, 0x00)) {          // alle Pins Ausgang
+    wr(0x01, 0x00);              // IO0 und IO1 low
+    delay(20);
+    wr(0x01, 0x01);              // IO0 high
+    delay(100);
+    wr(0x03, 0x02);              // IO1 wieder Eingang
+  }
+  Wire.end();
 }
 
 // ---------- Ablauf ----------
 void setup() {
   Serial.begin(115200);
-  tft.init();
-  tft.setRotation(1);
-  tft.fillScreen(C_BG);
-
-  touchSpi.begin(XPT_CLK, XPT_MISO, XPT_MOSI, XPT_CS);
-  ts.begin(touchSpi);
-  ts.setRotation(1);
+  touchResetV3();
+  lcd.begin();
+  lcd.setBrightness(BRIGHT_DAY);
+  lcd.fillScreen(C_BG);
+  spr.setPsram(true);  // Sprites in den PSRAM, damit genug RAM für WLAN/TLS bleibt
 
   prefs.begin("schranken", false);
   String saved = prefs.getString("cfg", "");
@@ -478,8 +511,15 @@ void setup() {
 
   WiFiManager wm;
   // Beim Einschalten den Bildschirm gedrückt halten = WLAN neu einrichten
-  delay(300);
-  if (ts.touched()) {
+  message("Schranken Pfaeffikon ZH", "Zum WLAN neu einrichten: jetzt Bildschirm", "gedrueckt halten.");
+  uint32_t t0 = millis();
+  bool reset = false;
+  while (millis() - t0 < 2000) {
+    int32_t x, y;
+    if (lcd.getTouch(&x, &y)) { reset = true; break; }
+    delay(20);
+  }
+  if (reset) {
     message("WLAN zuruecksetzen", "Gespeichertes WLAN wird geloescht.");
     wm.resetSettings();
     delay(1500);
@@ -488,7 +528,7 @@ void setup() {
     message("WLAN einrichten", "Handy mit WLAN \"Schranken-Setup\" verbinden,", "dann dein Heim-WLAN waehlen.");
   });
   wm.setConfigPortalTimeout(600);
-  message("Verbinde...", "WLAN wird verbunden.");
+  message("Verbinde ...", "WLAN wird verbunden.");
   if (!wm.autoConnect("Schranken-Setup")) {
     message("Kein WLAN", "Neustart in 5 Sekunden.");
     delay(5000);
@@ -496,12 +536,13 @@ void setup() {
   }
 
   configTzTime(TZ_CH, "ch.pool.ntp.org", "pool.ntp.org");
-  message("Verbunden", "Hole Uhrzeit...");
+  message("Verbunden", "Hole Uhrzeit ...");
   for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) delay(250);
 
   loadConfig();
-  tft.fillScreen(C_BG);
+  drawStatic();
   drawButtons();
+  updateBrightness();
 }
 
 void loop() {
@@ -517,6 +558,7 @@ void loop() {
     if (loadTrains()) { lastOk = time(nullptr); fetchError = false; }
     else fetchError = true;
     computeClosures();
+    updateBrightness();
   }
   if (ms - lastCfg > CONFIG_EVERY_MS) {
     lastCfg = ms;
@@ -524,14 +566,16 @@ void loop() {
     computeClosures();
   }
 
-  int x, y;
-  if (ms - lastTouch > 250 && touchPoint(x, y) && y >= BTN_Y - 6) {
+  int32_t x, y;
+  if (ms - lastTouch > 250 && lcd.getTouch(&x, &y)) {
     lastTouch = ms;
-    int i = x / (BTN_W + BTN_GAP);
-    if (i >= 0 && i < 4 && GO[i] != goMin) {
-      goMin = GO[i];
-      drawButtons();
-      lastDraw = 0;
+    if (y >= BTN_Y - 8) {
+      int i = (x - M) / (BTN_W + BTN_GAP);
+      if (i >= 0 && i < 4 && GO[i] != goMin) {
+        goMin = GO[i];
+        drawButtons();
+        lastDraw = 0;
+      }
     }
   }
 
