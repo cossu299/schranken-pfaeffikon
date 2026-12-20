@@ -37,7 +37,7 @@ Einmalig: PlatformIO ist unter `~/.platformio/penv` installiert.
 3. Beim ersten Start öffnet das Display ein WLAN «Schranken-Setup». Mit dem Handy verbinden und dein Heim-WLAN auswählen. Das Passwort tippst du selbst ein, es wird nur auf dem Board gespeichert.
 4. WLAN neu einrichten: In den ersten 2 Sekunden nach dem Einschalten den Bildschirm berühren.
 
-Bedienung: Die vier Knöpfe unten («jetzt», «+2 Min», «+5 Min», «+10 Min») stellen ein, wann du losfährst. Die Kacheln zeigen den Zustand jetzt und, im unteren Streifen, bei deiner Ankunft («Ank. ok» oder die Wartezeit). Von 22 bis 6 Uhr ist der Bildschirm gedimmt.
+Bedienung: Die vier Knöpfe unten («jetzt», «+2 Min», «+5 Min», «+10 Min») stellen ein, wann du losfährst. Die Kacheln zeigen den Zustand jetzt und, im unteren Streifen, bei deiner Ankunft («Ank. ok» oder die Wartezeit). Von 22 bis 6 Uhr ist der Bildschirm gedimmt. Nach 1 Minute ohne Berührung geht er aus; Antippen weckt ihn (dieser Tipp löst keinen Knopf aus, die Abfahrt springt auf «jetzt»).
 
 Die Pins und Timings stammen aus Elecrows eigener Beispielkonfiguration (Board-Version V3.0, gilt laut Elecrow auch für V1/V2).
 

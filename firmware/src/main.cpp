@@ -22,6 +22,10 @@ static const uint32_t TRAIN_EVERY_MS = 60UL * 1000;
 static const uint32_t CONFIG_EVERY_MS = 60UL * 60 * 1000;
 static const int NIGHT_FROM = 22, NIGHT_TO = 6;      // Stunden mit gedimmtem Bildschirm
 static const uint8_t BRIGHT_DAY = 255, BRIGHT_NIGHT = 40;
+static const uint32_t SLEEP_AFTER_MS = 60UL * 1000;   // Bildschirm aus nach 1 Min ohne Berührung
+
+bool asleep = false;
+uint32_t lastActivity = 0;
 
 // Farben (RGB565)
 static const uint16_t C_BG = 0xFFFF;
@@ -472,7 +476,7 @@ void updateBrightness() {
   struct tm lt;
   localtime_r(&t, &lt);
   bool night = lt.tm_hour >= NIGHT_FROM || lt.tm_hour < NIGHT_TO;
-  lcd.setBrightness(night ? BRIGHT_NIGHT : BRIGHT_DAY);
+  if (!asleep) lcd.setBrightness(night ? BRIGHT_NIGHT : BRIGHT_DAY);
 }
 
 // Touch-Controller (GT911) über den I/O-Expander PCA9557 sauber zurücksetzen.
@@ -543,6 +547,7 @@ void setup() {
   drawStatic();
   drawButtons();
   updateBrightness();
+  lastActivity = millis();
 }
 
 void loop() {
@@ -567,7 +572,25 @@ void loop() {
   }
 
   int32_t x, y;
-  if (ms - lastTouch > 250 && lcd.getTouch(&x, &y)) {
+  static bool swallow = false;  // Berührung, die den Bildschirm geweckt hat, löst keinen Knopf aus
+  bool touched = lcd.getTouch(&x, &y);
+  if (touched) lastActivity = ms;
+  if (!touched) swallow = false;
+
+  if (asleep && touched) {
+    // Aufwecken: Anzeige sofort aktualisieren, dann Licht an, Abfahrt wieder auf «jetzt»
+    asleep = false;
+    swallow = true;
+    if (goMin) { goMin = 0; drawButtons(); }
+    drawAll();
+    lastDraw = ms;
+    updateBrightness();
+  } else if (!asleep && ms - lastActivity > SLEEP_AFTER_MS) {
+    asleep = true;
+    lcd.setBrightness(0);
+  }
+
+  if (!asleep && !swallow && touched && ms - lastTouch > 250) {
     lastTouch = ms;
     if (y >= BTN_Y - 8) {
       int i = (x - M) / (BTN_W + BTN_GAP);
@@ -579,7 +602,7 @@ void loop() {
     }
   }
 
-  if (ms - lastDraw >= 1000) {
+  if (!asleep && ms - lastDraw >= 1000) {
     lastDraw = ms;
     drawAll();
   }
