@@ -136,7 +136,7 @@ const GLAB = {warn: 'Vorwarnzeit (s)', clear: 'Öffnen nach Zugende (s)', len: '
 const KEY = 'schranken.v1';
 let ST, X, GDEF, S;
 
-// Lokale Änderungen gelten, bis config.json eine neue Version hat; dann gewinnen die gemeinsamen Werte (Fahrzeiten bleiben lokal).
+// Lokale Änderungen gelten, bis config.json eine neue Version hat; dann gewinnen die gemeinsamen Werte, auch die Fahrzeiten.
 function initState() {
   ST = CFG.station; X = CFG.crossings; GDEF = {...CFG.model};
   try { S = JSON.parse(localStorage.getItem(KEY)) } catch (e) {}
@@ -146,7 +146,7 @@ function initState() {
   S.c = S.c || {};
   for (const c of X) {
     const old = S.c[c.n] || {};
-    S.c[c.n] = fresh ? {drive: old.drive ?? c.drive, close: c.close, open: c.open} : Object.assign({drive: c.drive, close: c.close, open: c.open}, old);
+    S.c[c.n] = fresh ? {drive: c.drive, close: c.close, open: c.open} : Object.assign({drive: c.drive, close: c.close, open: c.open}, old);
   }
   S.log = S.log || [];
   S.base = CFG.version;
