@@ -539,6 +539,8 @@ void setup() {
     ESP.restart();
   }
 
+  WiFi.setSleep(false);         // WLAN-Stromsparen aus: stabilere Verbindung im Dauerbetrieb
+  WiFi.setAutoReconnect(true);
   configTzTime(TZ_CH, "ch.pool.ntp.org", "pool.ntp.org");
   message("Verbunden", "Hole Uhrzeit ...");
   for (int i = 0; i < 40 && time(nullptr) < 1700000000; i++) delay(250);
@@ -555,13 +557,38 @@ void loop() {
   static bool first = true;
   uint32_t ms = millis();
 
-  if (WiFi.status() != WL_CONNECTED) WiFi.reconnect();
+  // WLAN verloren: höchstens alle 10 s neu verbinden (nicht in jeder Schleife)
+  static uint32_t lastReconnect = 0;
+  if (WiFi.status() != WL_CONNECTED && ms - lastReconnect > 10000) {
+    lastReconnect = ms;
+    Serial.println("WLAN getrennt, verbinde neu");
+    WiFi.reconnect();
+  }
 
   if (first || ms - lastTrain > (fetchError ? 15000UL : TRAIN_EVERY_MS)) {
     first = false;
     lastTrain = ms;
-    if (loadTrains()) { lastOk = time(nullptr); fetchError = false; }
-    else fetchError = true;
+    static int failStreak = 0;
+    if (loadTrains()) { lastOk = time(nullptr); fetchError = false; failStreak = 0; }
+    else {
+      fetchError = true;
+      failStreak++;
+      Serial.printf("Fahrplan-Fehler %d, WLAN-Status %d, IP %s, RSSI %d\n", failStreak,
+                    (int)WiFi.status(), WiFi.localIP().toString().c_str(), (int)WiFi.RSSI());
+      // Die WLAN-Verbindung kann «verbunden» melden und trotzdem nichts mehr erreichen
+      // (z. B. nach einem Router-Neustart). Dann: nach ~1 Min neu verbinden,
+      // nach ~5 Min das ganze Gerät neu starten.
+      if (failStreak == 4) {
+        Serial.println("WLAN wird neu aufgebaut");
+        WiFi.disconnect(false, false);
+        delay(500);
+        WiFi.reconnect();
+      } else if (failStreak >= 20) {
+        Serial.println("Neustart wegen Verbindungsfehler");
+        delay(200);
+        ESP.restart();
+      }
+    }
     computeClosures();
     updateBrightness();
   }

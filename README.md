@@ -39,6 +39,8 @@ Einmalig: PlatformIO ist unter `~/.platformio/penv` installiert.
 
 Bedienung: Die vier Knöpfe unten («jetzt», «+2 Min», «+5 Min», «+10 Min») stellen ein, wann du losfährst. Die Kacheln zeigen den Zustand jetzt und, im unteren Streifen, bei deiner Ankunft («Ank. ok» oder die Wartezeit). Von 22 bis 6 Uhr ist der Bildschirm gedimmt. Nach 1 Minute ohne Berührung geht er aus; Antippen weckt ihn (dieser Tipp löst keinen Knopf aus, die Abfahrt springt auf «jetzt»).
 
+Verbindung: Kommt der Fahrplan nicht mehr durch (z. B. nach einem Router-Neustart), baut das Display das WLAN nach etwa 1 Minute neu auf und startet nach etwa 5 Minuten ohne Erfolg ganz neu. Oben steht so lange in Rot «Keine Verbindung zum Fahrplan».
+
 Die Pins und Timings stammen aus Elecrows eigener Beispielkonfiguration (Board-Version V3.0, gilt laut Elecrow auch für V1/V2).
 
 ## Grenzen
